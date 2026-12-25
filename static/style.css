@@ -2987,3 +2987,46 @@ footer {
 
     white-space: nowrap;
 }
+/* MOBILE NAVIGATION MENU */
+
+.mobile-menu-links {
+    display: none;
+}
+
+.mobile-menu-user {
+    padding: 11px 12px;
+    font-size: 13px;
+    font-weight: 700;
+    color: #426b57;
+    border-radius: 9px;
+}
+
+@media (max-width: 650px) {
+
+    .extra-menu {
+        width: 260px;
+        max-height: 75vh;
+        overflow-y: auto;
+    }
+
+    .mobile-menu-links {
+        display: flex;
+        flex-direction: column;
+    }
+
+    .mobile-menu-links a {
+        display: flex;
+        align-items: center;
+        padding: 11px 12px;
+        border-radius: 9px;
+        color: #333;
+        font-size: 14px;
+        text-decoration: none;
+    }
+
+    .mobile-menu-links a:hover {
+        background: #f8f3ef;
+        color: #426b57;
+    }
+
+}
