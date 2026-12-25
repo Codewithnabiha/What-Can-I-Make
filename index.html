@@ -54,7 +54,39 @@
             id="extraMenu"
             class="extra-menu"
         >
+<!-- MOBILE NAVIGATION LINKS -->
 
+<div class="mobile-menu-links">
+
+    <a href="/">Home</a>
+
+    <a href="/#find">Find Recipes</a>
+
+    <a href="/#categories">Categories</a>
+
+    <a href="/favorites">❤️ Favorites</a>
+
+    <a href="/my-recipes">📝 My Recipes</a>
+
+    {% if session.get("logged_in") %}
+
+        <div class="mobile-menu-user">
+            Hi, {{ session.get("username") }} 👋
+        </div>
+
+        <a href="/signout">Log Out</a>
+
+    {% else %}
+
+        <a href="/login">Login</a>
+
+        <a href="/signup">Sign Up</a>
+
+    {% endif %}
+
+</div>
+
+<div class="dropdown-divider"></div>
             <a href="/history">
                 🕐 Cooking History
             </a>
