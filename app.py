@@ -10,8 +10,7 @@ from datetime import datetime, timedelta
 from werkzeug.security import generate_password_hash, check_password_hash
 from flask import Flask, render_template, request, session, redirect, url_for
 from authlib.integrations.flask_client import OAuth
-from werkzeug.middleware.proxy_fix import ProxyFix
-from urllib.request import Request, urlopen
+from flask_mail import Mail, Message  # type: ignore[reportMissingImports]
 
 try:
     from dotenv import load_dotenv  # type: ignore[import-not-found]
@@ -35,11 +34,20 @@ GOOGLE_CLIENT_SECRET = os.getenv("GOOGLE_CLIENT_SECRET")
 
 app = Flask(__name__)
 
-app.wsgi_app = ProxyFix(app.wsgi_app, x_proto=1, x_host=1)  # https links on Render
-app.secret_key = os.getenv("SECRET_KEY", "what-can-i-make-secret-key")
+app.secret_key = "what-can-i-make-secret-key"
 
+#========================================
+# MAIL CONFIGURATION
+#========================================
 load_dotenv()
 
+app.config["MAIL_SERVER"] = "smtp.gmail.com"
+app.config["MAIL_PORT"] = 587
+app.config["MAIL_USE_TLS"] = True
+app.config["MAIL_USERNAME"] = os.getenv("MAIL_USERNAME")
+app.config["MAIL_PASSWORD"] = os.getenv("MAIL_PASSWORD")
+
+mail = Mail(app)
 # =========================================
 # DATABASE
 # =========================================
@@ -111,7 +119,6 @@ init_db()
      
 
 def send_verification_email(email, token):
-    """Send through Brevo's HTTPS API. Returns True if Brevo accepted it."""
 
     verification_link = url_for(
         "verify_email",
@@ -119,7 +126,13 @@ def send_verification_email(email, token):
         _external=True
     )
 
-    text = f"""
+    message = Message(
+        subject="Verify your What Can I Make? account",
+        sender=app.config["MAIL_USERNAME"],
+        recipients=[email]
+    )
+
+    message.body = f"""
 Hello!
 
 Thanks for signing up for What Can I Make?
@@ -131,34 +144,7 @@ Please verify your email by clicking this link:
 If you did not create this account, you can ignore this email.
 """
 
-    try:
-        data = {
-            "sender": {
-                "name": "What Can I Make?",
-                "email": os.environ["SENDER_EMAIL"]
-            },
-            "to": [{"email": email}],
-            "subject": "Verify your What Can I Make? account",
-            "textContent": text
-        }
-
-        api_request = Request(
-            "https://api.brevo.com/v3/smtp/email",
-            data=json.dumps(data).encode("utf-8"),
-            headers={
-                "api-key": os.environ["BREVO_API_KEY"],
-                "Content-Type": "application/json",
-                "Accept": "application/json"
-            }
-        )
-
-        with urlopen(api_request, timeout=10):
-            return True
-
-    except Exception as error:
-        details = error.read().decode() if hasattr(error, "read") else ""
-        print("Email error:", error, details, flush=True)
-        return False
+    mail.send(message)
 
 # =========================================
 # GOOGLE LOGIN
@@ -1075,13 +1061,11 @@ def signup():
         )
 
         conn.commit()
+        send_verification_email(
+            email,
+            verification_token
+        )
         conn.close()
-
-        if not send_verification_email(email, verification_token):
-            return render_template(
-                "login.html",
-                error="Account created, but we could not send the email. Please verify your email using the resend link."
-            )
 
         return render_template(
             "login.html",
@@ -1095,7 +1079,7 @@ def signup():
 @app.route("/verify/<token>")
 def verify_email(token):
 
-    conn = get_db()
+    conn = sqlite3.connect("users.db")
     cursor = conn.cursor()
 
     cursor.execute(
@@ -1190,11 +1174,7 @@ def resend_verification():
         conn.commit()
         conn.close()
 
-        if not send_verification_email(email, new_token):
-            return render_template(
-                "resend_verification.html",
-                error="We could not send the email. Please try again later."
-            )
+        send_verification_email(email, new_token)
 
         return render_template(
             "login.html",
