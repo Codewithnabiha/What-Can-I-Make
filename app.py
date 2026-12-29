@@ -2,15 +2,12 @@ import sqlite3
 import json
 import secrets
 import os
-import base64
 
-
-from datetime import datetime, timedelta
 
 from werkzeug.security import generate_password_hash, check_password_hash
 from flask import Flask, render_template, request, session, redirect, url_for
 from authlib.integrations.flask_client import OAuth
-from flask_mail import Mail, Message  # type: ignore[reportMissingImports]
+from werkzeug.middleware.proxy_fix import ProxyFix
 
 try:
     from dotenv import load_dotenv  # type: ignore[import-not-found]
@@ -18,12 +15,11 @@ except ImportError:  # pragma: no cover - optional dependency for local env load
     def load_dotenv(*args, **kwargs):
         return False
 
+load_dotenv()
+
 # =========================================
 # GOOGLE CREDENTIALS
 # =========================================
-
-
-import os
 
 GOOGLE_CLIENT_ID = os.getenv("GOOGLE_CLIENT_ID")
 GOOGLE_CLIENT_SECRET = os.getenv("GOOGLE_CLIENT_SECRET")
@@ -34,20 +30,9 @@ GOOGLE_CLIENT_SECRET = os.getenv("GOOGLE_CLIENT_SECRET")
 
 app = Flask(__name__)
 
-app.secret_key = "what-can-i-make-secret-key"
+app.secret_key = os.environ["SECRET_KEY"]
+app.wsgi_app = ProxyFix(app.wsgi_app, x_proto=1, x_host=1)
 
-#========================================
-# MAIL CONFIGURATION
-#========================================
-load_dotenv()
-
-app.config["MAIL_SERVER"] = "smtp.gmail.com"
-app.config["MAIL_PORT"] = 587
-app.config["MAIL_USE_TLS"] = True
-app.config["MAIL_USERNAME"] = os.getenv("MAIL_USERNAME")
-app.config["MAIL_PASSWORD"] = os.getenv("MAIL_PASSWORD")
-
-mail = Mail(app)
 # =========================================
 # DATABASE
 # =========================================
@@ -118,34 +103,6 @@ def init_db():
 init_db()
      
 
-def send_verification_email(email, token):
-
-    verification_link = url_for(
-        "verify_email",
-        token=token,
-        _external=True
-    )
-
-    message = Message(
-        subject="Verify your What Can I Make? account",
-        sender=app.config["MAIL_USERNAME"],
-        recipients=[email]
-    )
-
-    message.body = f"""
-Hello!
-
-Thanks for signing up for What Can I Make?
-
-Please verify your email by clicking this link:
-
-{verification_link}
-
-If you did not create this account, you can ignore this email.
-"""
-
-    mail.send(message)
-
 # =========================================
 # GOOGLE LOGIN
 # =========================================
@@ -177,10 +134,7 @@ def normalize_ingredient(ingredient):
     elif ingredient.endswith("oes"):
         ingredient = ingredient[:-2]
 
-    elif ingredient.endswith("es"):
-        ingredient = ingredient[:-2]
-
-    elif ingredient.endswith("s"):
+    elif ingredient.endswith("s") and not ingredient.endswith("ss"):
         ingredient = ingredient[:-1]
 
     return ingredient
@@ -212,7 +166,10 @@ def add_diet_tags(recipe):
         "shrimp",
         "bacon",
         "sausage",
-        "meat"
+        "meat",
+        "tuna",
+        "keema",
+        "mince"
     ]
 
     if not any(item in text for item in meat):
@@ -227,7 +184,12 @@ def add_diet_tags(recipe):
         "yogurt",
         "butter",
         "cream",
-        "ghee"
+        "ghee",
+        "paneer",
+        "curd",
+        "dahi",
+        "honey",
+        "mayonnaise"
     ]
 
     if not any(item in text for item in animal_products):
@@ -266,7 +228,7 @@ def add_diet_tags(recipe):
 def load_recipes():
 
     with open(
-        "recipes.json",
+        os.path.join(BASE_DIR, "recipes.json"),
         "r",
         encoding="utf-8"
     ) as file:
@@ -937,13 +899,6 @@ def login():
                 error="No account found with this email."
             )
         
-        if user[4] == 0:
-
-            return render_template(
-                "login.html",
-                error="Please verify your email before logging in."
-            )
-        
         if not check_password_hash(
             user[3],
             password
@@ -1038,150 +993,26 @@ def signup():
         hashed_password = generate_password_hash(
             password
         )
-        verification_token = secrets.token_urlsafe(32)
-
         cursor.execute(
             """
-            INSERT INTO users (
-                name,
-                email,
-                password,
-                email_verified,
-                verification_token
-            )
-            VALUES (?, ?, ?, ?, ?)
+            INSERT INTO users (name, email, password, email_verified)
+            VALUES (?, ?, ?, 1)
             """,
-            (
-                name,
-                email,
-                hashed_password,
-                0,
-                verification_token
-            )
+            (name, email, hashed_password)
         )
 
+        user_id = cursor.lastrowid
         conn.commit()
-        send_verification_email(
-            email,
-            verification_token
-        )
         conn.close()
 
-        return render_template(
-            "login.html",
-            success="Account created! Please check your email and verify your account before logging in."
-        )
+        session["logged_in"] = True
+        session["user_id"] = user_id
+        session["username"] = name
+        session["email"] = email
+
+        return redirect(url_for("home"))
 
     return render_template("signup.html")
-#===========================
-#email verification
-#============================
-@app.route("/verify/<token>")
-def verify_email(token):
-
-    conn = sqlite3.connect("users.db")
-    cursor = conn.cursor()
-
-    cursor.execute(
-        """
-        SELECT id
-        FROM users
-        WHERE verification_token = ?
-        """,
-        (token,)
-    )
-
-    user = cursor.fetchone()
-
-    if user is None:
-        conn.close()
-
-        return render_template(
-            "login.html",
-            error="This verification link is invalid or has already been used."
-        )
-
-    cursor.execute(
-        """
-        UPDATE users
-        SET email_verified = 1,
-            verification_token = NULL
-        WHERE id = ?
-        """,
-        (user[0],)
-    )
-
-    conn.commit()
-    conn.close()
-
-    return render_template(
-        "login.html",
-        success="Email verified successfully! You can now log in."
-    )
-    
-
-#==========================================
-#resend verification email
-#=========================================
-@app.route("/resend-verification", methods=["GET", "POST"])
-def resend_verification():
-
-    if request.method == "POST":
-
-        email = request.form.get("email", "").strip().lower()
-
-        conn = get_db()
-        cursor = conn.cursor()
-
-        cursor.execute(
-            """
-            SELECT id, email_verified
-            FROM users
-            WHERE email = ?
-            """,
-            (email,)
-        )
-
-        user = cursor.fetchone()
-
-        if user is None:
-            conn.close()
-
-            return render_template(
-                "login.html",
-                error="No account found with this email."
-            )
-
-        if user[1] == 1:
-            conn.close()
-
-            return render_template(
-                "login.html",
-                error="This email is already verified. You can log in."
-            )
-
-        new_token = secrets.token_urlsafe(32)
-
-        cursor.execute(
-            """
-            UPDATE users
-            SET verification_token = ?
-            WHERE id = ?
-            """,
-            (new_token, user[0])
-        )
-
-        conn.commit()
-        conn.close()
-
-        send_verification_email(email, new_token)
-
-        return render_template(
-            "login.html",
-            success="A new verification email has been sent. Please check your inbox."
-        )
-
-    return render_template("resend_verification.html")
 # =========================================
 # FAVORITES
 # =========================================
@@ -1419,6 +1250,7 @@ def my_recipe_detail(recipe_id):
     # Convert database data into the same format
     # used by recipe.html
     recipe = {
+        "is_personal": True,
         "name": row[1],
         "ingredients": [
             item.strip()
@@ -1509,17 +1341,57 @@ def google_callback():
 
     userinfo = token["userinfo"]
 
+    email = userinfo.get("email", "").strip().lower()
+
+    if not email or not userinfo.get("email_verified"):
+        return render_template(
+            "login.html",
+            error="Google could not confirm your email."
+        )
+
+    name = userinfo.get("name", "Google User")
+    random_password = generate_password_hash(secrets.token_urlsafe(32))
+
+    conn = get_db()
+    cursor = conn.cursor()
+
+    cursor.execute(
+        "SELECT id, name, email_verified FROM users WHERE email = ?",
+        (email,)
+    )
+    user = cursor.fetchone()
+
+    if user is None:
+        cursor.execute(
+            """
+            INSERT INTO users (name, email, password, email_verified)
+            VALUES (?, ?, ?, 1)
+            """,
+            (name, email, random_password)
+        )
+        user_id = cursor.lastrowid
+
+    else:
+        user_id, name = user[0], user[1]
+
+        # Unverified account: discard its old password before trusting it
+        if not user[2]:
+            cursor.execute(
+                """
+                UPDATE users
+                SET password = ?, email_verified = 1, verification_token = NULL
+                WHERE id = ?
+                """,
+                (random_password, user_id)
+            )
+
+    conn.commit()
+    conn.close()
+
     session["logged_in"] = True
-
-    session["username"] = userinfo.get(
-        "name",
-        "Google User"
-    )
-
-    session["email"] = userinfo.get(
-        "email",
-        ""
-    )
+    session["user_id"] = user_id
+    session["username"] = name
+    session["email"] = email
 
     return redirect(
         url_for("home")
